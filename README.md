@@ -8,6 +8,29 @@ Every hop is **at-least-once**, so every step is **idempotent**. Failures retry 
 
 The whole stack is **Terraform**: least-privilege IAM per function, one customer-managed KMS key for all data at rest, X-Ray tracing, structured JSON logs, CloudWatch alarms and a dashboard. CI tests the handlers against **moto** and lints and scans the Terraform, with **no AWS credentials**.
 
+## Live demo
+
+The stack is deployed on AWS (`ap-northeast-1`):
+
+**API:** https://9304d1tdij.execute-api.ap-northeast-1.amazonaws.com
+
+```bash
+API=https://9304d1tdij.execute-api.ap-northeast-1.amazonaws.com
+
+# Place an order: 202 Accepted with an order_id
+curl -s -X POST "$API/orders" -H 'content-type: application/json' \
+  -d '{"customer_id":"cust-demo","currency":"EUR","items":[{"sku":"BOOK-1","quantity":2,"unit_price":"19.99"}]}'
+
+# Poll until the workflow has decided: APPROVED
+curl -s "$API/orders/<order_id>"
+```
+
+`NOT_FOUND` means "still queued": the API answers straight away, and the decision follows asynchronously. That takes a few seconds when warm, and up to about 20 seconds after idle (Lambda cold starts plus queue polling).
+
+Try `"unit_price":"9999.99"` for a `REJECTED` order (over the risk limit), or a `customer_id` starting with `chaos-` to watch retries end in `FAILED`. Or run the whole end-to-end check: `python scripts/smoke_test.py $API`.
+
+The demo API is public and rate-limited (50 requests/s). It may be taken down at any time to keep costs at zero.
+
 ## Architecture
 
 ```mermaid

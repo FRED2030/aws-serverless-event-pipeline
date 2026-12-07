@@ -1,0 +1,10 @@
+# Checkov reads this file automatically when run from the repository root.
+compact: true
+quiet: true
+skip-path:
+  - .venv
+skip-check:
+  # 1-year log retention is a compliance choice, not a security default. This is
+  # a dev/demo stack, so retention is 30 days and configurable through
+  # var.log_retention_days. Raise it for regulated environments.
+  - CKV_AWS_338

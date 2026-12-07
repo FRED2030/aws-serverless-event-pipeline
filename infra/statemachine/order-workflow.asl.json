@@ -1,0 +1,128 @@
+{
+  "Comment": "EventFlow order workflow: risk check, then record the decision on the order. Started by EventBridge for every OrderAccepted event. Every step is idempotent, so a duplicate event is harmless.",
+  "StartAt": "CheckRisk",
+  "States": {
+    "CheckRisk": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${risk_function_arn}",
+        "Payload.$": "$.detail"
+      },
+      "ResultSelector": {
+        "decision.$": "$.Payload.decision",
+        "reason.$": "$.Payload.reason"
+      },
+      "ResultPath": "$.risk",
+      "TimeoutSeconds": 30,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "TransientRiskServiceError"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "Next": "Decide"
+    },
+    "Decide": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.risk.decision",
+          "StringEquals": "APPROVE",
+          "Next": "MarkApproved"
+        }
+      ],
+      "Default": "MarkRejected"
+    },
+    "MarkApproved": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${table_name}",
+        "Key": { "order_id": { "S.$": "$.detail.order_id" } },
+        "UpdateExpression": "SET #status = :status, reason = :reason, decided_at = :at",
+        "ExpressionAttributeNames": { "#status": "status" },
+        "ExpressionAttributeValues": {
+          ":status": { "S": "APPROVED" },
+          ":reason": { "S.$": "$.risk.reason" },
+          ":at": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException", "DynamoDB.InternalServerErrorException", "DynamoDB.ThrottlingException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "End": true
+    },
+    "MarkRejected": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${table_name}",
+        "Key": { "order_id": { "S.$": "$.detail.order_id" } },
+        "UpdateExpression": "SET #status = :status, reason = :reason, decided_at = :at",
+        "ExpressionAttributeNames": { "#status": "status" },
+        "ExpressionAttributeValues": {
+          ":status": { "S": "REJECTED" },
+          ":reason": { "S.$": "$.risk.reason" },
+          ":at": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": ["DynamoDB.ProvisionedThroughputExceededException", "DynamoDB.InternalServerErrorException", "DynamoDB.ThrottlingException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "End": true
+    },
+    "MarkFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${table_name}",
+        "Key": { "order_id": { "S.$": "$.detail.order_id" } },
+        "UpdateExpression": "SET #status = :status, reason = :reason, decided_at = :at",
+        "ExpressionAttributeNames": { "#status": "status" },
+        "ExpressionAttributeValues": {
+          ":status": { "S": "FAILED" },
+          ":reason": { "S.$": "$.error.Error" },
+          ":at": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "OrderFailed"
+    },
+    "OrderFailed": {
+      "Type": "Fail",
+      "Error": "OrderWorkflowFailed",
+      "Cause": "The risk check kept failing after retries. The order is marked FAILED; see the runbook docs/runbooks/workflow-failures.md."
+    }
+  }
+}

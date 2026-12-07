@@ -1,0 +1,7 @@
+# boto3 is already in the Lambda Python runtime, so the functions ship with no
+# dependencies. These are for tests and linting only.
+boto3==1.44.19
+moto[dynamodb,sqs,events]==5.2.7
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.6
